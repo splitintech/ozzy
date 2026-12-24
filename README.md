@@ -12,6 +12,18 @@ Ozzy is the repository for **Voice Studio**: an MIT-licensed application that tu
 
 [Get started](#run-locally) · [Create your first take](#create-your-first-take) · [Hosted setup](#host-on-daytona) · [Desktop](#desktop-app) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
 
+## Choose your first workflow
+
+| Goal | Start with | Check before continuing |
+| --- | --- | --- |
+| Try a voice on your own Mac | [Run locally](#run-locally), import a recording you have permission to use and [create a first take](#create-your-first-take). | Listen to the reference excerpt and approve its sample before using it for a script. |
+| Compare two readings | Keep the same reference and text. Change one supported generation control and keep both takes. | Compare the same passage at a similar playback level. Export the version you prefer. |
+| Prepare a phone prompt | Choose the telephone WAV option in export. | Check that the receiving system expects 8 kHz mono audio. |
+| Move to a hosted workspace | [Compare profiles](#choose-a-deployment-profile) and review [Daytona setup](#host-on-daytona). | Back up the local workspace. Transfer an approved reference explicitly if you need it there. |
+| Connect another application | Read the [API and CLI guide](#api-and-cli). | Use a dedicated integration key and keep the job identifier so an interrupted request can be checked before retrying. |
+
+For a first rehearsal, stay local and use a short, non-sensitive script. Check [storage and access keys](#local-storage-and-access-keys) before moving a recording or sharing an export.
+
 ## What you can do
 
 - **Prepare a reference voice.** Import audio, preview it, choose a clean excerpt longer than five seconds and up to thirty seconds, and confirm permission to use the recording.
