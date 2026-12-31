@@ -93,18 +93,18 @@ def inventory(output):
         )
         notices.append(f"\n{name} {distribution.version}\nLicense: {license_text}\n")
         for file in distribution.files or []:
-            lower = str(file).lower()
+            lower = file.as_posix().lower()
             if ".dist-info/" in lower and any(x in lower for x in ("license", "copying", "notice")):
                 path = distribution.locate_file(file)
                 if path.is_file():
-                    notices.append(path.read_text(errors="replace") + "\n")
+                    notices.append(path.read_text(encoding="utf-8", errors="replace") + "\n")
     for key, item in npm["packages"].items():
         if key:
             notices.append(
                 f"\nnpm {key}: {item.get('version', '')}; "
                 f"license: {item.get('license', 'unspecified')}\n"
             )
-    (output / "THIRD_PARTY_NOTICES.txt").write_text("".join(notices))
+    (output / "THIRD_PARTY_NOTICES.txt").write_text("".join(notices), encoding="utf-8")
     for path in ("LICENSE", "uv.lock", "package-lock.json"):
         shutil.copy2(ROOT / path, output / path)
     shutil.copy2(ROOT / "apps/desktop/src-tauri/Cargo.lock", output / "Cargo.lock")
