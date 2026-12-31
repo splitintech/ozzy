@@ -6,6 +6,8 @@ import tempfile
 import time
 from pathlib import Path, PurePosixPath
 
+from filelock import FileLock
+
 from .contracts import DomainError
 
 
@@ -48,6 +50,9 @@ class LocalStorage:
     def __init__(self, root):
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        # Share a lock across cleanup workers and LocalStorage instances, including
+        # mixed single-object and prefix deletion on Windows.
+        self.delete_lock = FileLock(self.root / ".delete.lock")
 
     def path(self, key):
         path = (self.root / safe_key(key)).resolve()
@@ -77,7 +82,8 @@ class LocalStorage:
         return self.path(key).read_bytes()
 
     def delete(self, key):
-        _delete_local(lambda: self.path(key).unlink())
+        with self.delete_lock:
+            _delete_local(lambda: self.path(key).unlink())
 
     def delete_prefix(self, prefix):
         def tolerate_removed(_, __, error):
@@ -90,7 +96,8 @@ class LocalStorage:
             if stat.S_ISDIR(target.stat().st_mode):
                 shutil.rmtree(target, onerror=tolerate_removed)
 
-        _delete_local(remove_tree)
+        with self.delete_lock:
+            _delete_local(remove_tree)
 
 
 class S3Storage:

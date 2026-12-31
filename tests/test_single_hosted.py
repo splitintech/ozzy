@@ -341,23 +341,24 @@ def test_recovery_bundle_is_private_on_creation(tmp_path):
         assert stat.S_IMODE(bundle.stat().st_mode) == 0o600
         return
 
+    inspect_acl = """
+    $ErrorActionPreference = 'Stop'
+    $acl = [System.IO.File]::GetAccessControl($env:OZZY_TEST_BUNDLE)
+    $sidType = [System.Security.Principal.SecurityIdentifier]
+    $owner = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+    $rules = @($acl.GetAccessRules($true, $true, $sidType))
+    if (-not $acl.AreAccessRulesProtected -or $acl.GetOwner($sidType) -ne $owner -or
+        $rules.Count -ne 1 -or $rules[0].IsInherited -or
+        $rules[0].IdentityReference -ne $owner -or
+        $rules[0].AccessControlType -ne 'Allow' -or
+        $rules[0].FileSystemRights -ne 'FullControl') {
+        throw "Recovery bundle does not have a protected, owner-only ACL: $($acl.Sddl)"
+    }
+    """
     subprocess.run(
         [
-            "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-            r"""
-            $ErrorActionPreference = 'Stop'
-            $acl = Get-Acl -LiteralPath $env:OZZY_TEST_BUNDLE
-            $sidType = [System.Security.Principal.SecurityIdentifier]
-            $owner = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
-            $rules = @($acl.GetAccessRules($true, $true, $sidType))
-            if (-not $acl.AreAccessRulesProtected -or $acl.GetOwner($sidType) -ne $owner -or
-                $rules.Count -ne 1 -or $rules[0].IsInherited -or
-                $rules[0].IdentityReference -ne $owner -or
-                $rules[0].AccessControlType -ne 'Allow' -or
-                $rules[0].FileSystemRights -ne 'FullControl') {
-                throw "Recovery bundle does not have a protected, owner-only ACL: $($acl.Sddl)"
-            }
-            """,
+            "powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand",
+            base64.b64encode(inspect_acl.encode("utf-16-le")).decode("ascii"),
         ],
         check=True,
         env={**os.environ, "OZZY_TEST_BUNDLE": str(bundle)},

@@ -5,7 +5,7 @@ import pytest
 from moto import mock_aws
 from pydantic import ValidationError
 from voice_studio_core.contracts import DomainError, SynthesisOptions
-from voice_studio_core.storage import S3Storage, safe_key
+from voice_studio_core.storage import LocalStorage, S3Storage, safe_key
 from voice_studio_engine.models import verify_file
 from voice_studio_engine.text import segments
 
@@ -35,9 +35,13 @@ def test_concurrent_prefix_deletion_is_idempotent(objects, round_number):
         (directory / "result").write_bytes(b"private audio fixture")
     barrier = threading.Barrier(8)
 
-    def remove(_):
+    def remove(index):
+        worker = LocalStorage(objects.root)
         barrier.wait(timeout=10)
-        objects.delete_prefix(prefix)
+        if index % 2:
+            worker.delete_prefix(prefix)
+        else:
+            worker.delete(f"{prefix}/{index}/result")
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         list(pool.map(remove, range(8)))
