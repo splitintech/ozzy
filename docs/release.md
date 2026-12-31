@@ -51,6 +51,28 @@ disk-image checksum, and emits a checksum/status record. It does not establish
 OS signing, notarization, or clean-machine acceptance. Use Node 24.13.0 (`nvm use`
 reads `.nvmrc`). Standard signed installers use the native candidate workflow.
 
+### Rehearse a native preview install and upgrade
+
+Run [Windows unsigned desktop install and upgrade smoke](../.github/workflows/desktop-preview-smoke.yml) manually in Actions. The Windows x64 runner creates a clean per-user NSIS install at a temporary path, verifies the installed version, launches the visible studio window, and repeats the same checks after installing the next version into that location. The workflow records the installer digests and window title in its log. It uses a dedicated preview application ID. A prior successful run is available in the [installer engineering log](https://github.com/splitintech/ozzy/actions/runs/52882253787/job/163713584343).
+
+On Apple Silicon with an active macOS GUI session, build both local preview images and rehearse the same-destination upgrade. The rehearsal verifies each disk image, checks the installed bundle ID and version, launches through LaunchServices, and requires a native CoreGraphics window from each installed binary. Save the resulting report with the artifact checksums for the tested versions.
+
+```sh
+mkdir -p dist/rehearsal
+for version in 0.1.6 0.1.7; do
+  printf '{"productName":"Voice Studio Preview","identifier":"studio.voicestudio.preview.readiness","version":"%s"}\n' "$version" > dist/rehearsal/tauri.json
+  npm run desktop:build -- --config ../../dist/rehearsal/tauri.json --bundles app
+  uv run python deploy/build_preview_dmg.py \
+    "apps/desktop/src-tauri/target/release/bundle/macos/Voice Studio Preview.app" \
+    "dist/rehearsal/Voice Studio Preview $version.dmg"
+done
+
+uv run python deploy/smoke_preview_macos.py \
+  --baseline "dist/rehearsal/Voice Studio Preview 0.1.6.dmg" --baseline-version 0.1.6 \
+  --upgrade "dist/rehearsal/Voice Studio Preview 0.1.7.dmg" --upgrade-version 0.1.7 \
+  --report dist/rehearsal/install-upgrade.json
+```
+
 Source release packaging requires a clean committed checkout, preventing wheels
 built from working files from being paired with an older `git archive HEAD`.
 Use `uv build --all-packages` for development wheels/sdists, or

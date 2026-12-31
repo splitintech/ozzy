@@ -24,7 +24,16 @@ def main():
             or url.fragment
         ):
             raise ValueError(f"Configure a public HTTPS {key}")
-    document = {"version": version, "bundle": {"createUpdaterArtifacts": True}}
+    document = {
+        "version": version,
+        "bundle": {"createUpdaterArtifacts": True},
+        "plugins": {
+            "updater": {
+                "pubkey": os.environ["VOICE_UPDATE_PUBLIC_KEY"],
+                "endpoints": [os.environ["VOICE_UPDATE_URL"]],
+            }
+        },
+    }
     if os.name == "nt":
         thumbprint = os.environ["WINDOWS_CERTIFICATE_THUMBPRINT"]
         if not re.fullmatch(r"[0-9a-fA-F]{40}", thumbprint):

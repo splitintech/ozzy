@@ -32,3 +32,7 @@ libc = "0.2"
 strip = true
 lto = true
 codegen-units = 1
+
+# The macOS linker can emit unloadable stripped proc-macro libraries.
+[profile.release.build-override]
+strip = false

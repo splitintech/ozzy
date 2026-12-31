@@ -2775,6 +2775,7 @@ source = { editable = "python/core" }
 dependencies = [
     { name = "boto3" },
     { name = "cryptography" },
+    { name = "filelock" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic" },
     { name = "pydantic-settings" },
@@ -2785,6 +2786,7 @@ dependencies = [
 requires-dist = [
     { name = "boto3", specifier = ">=1.37,<2" },
     { name = "cryptography", specifier = ">=44,<48" },
+    { name = "filelock", specifier = ">=4.2,<5" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2,<4" },
     { name = "pydantic", specifier = ">=2.10,<3" },
     { name = "pydantic-settings", specifier = ">=2.7,<3" },

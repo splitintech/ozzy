@@ -407,7 +407,10 @@ def test_acknowledged_api_key_survives_actual_dump_restore_at_failure_boundaries
         )
         with repo.tx() as session:
             assert session.get(Credential, restored_key["id"]).name == "Restorable key"
-            assert session.scalar(select(func.count(Credential.id))) == 1
+            assert list(session.scalars(select(Credential.kind).order_by(Credential.kind))) == [
+                "api",
+                "local_access",
+            ]
         replay = client.post("/v1/keys", json={"name": "Restorable key"}, headers=headers)
         assert replay.json() == restored_key
         assert replay.headers["x-voice-operation-id"] == identifier

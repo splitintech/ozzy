@@ -725,6 +725,8 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(NativeState::default())
         .manage(PendingUpdate::default())
+        // Tauri requires a valid plugin config at startup. The update command supplies
+        // the separate compile-time verification key before it contacts an endpoint.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             start_local,
@@ -761,6 +763,16 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_has_a_valid_updater_configuration_without_an_endpoint() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let updater: tauri_plugin_updater::Config =
+            serde_json::from_value(config["plugins"]["updater"].clone()).unwrap();
+        assert!(updater.pubkey.is_empty());
+        assert!(updater.endpoints.is_empty());
+    }
+
     #[test]
     fn requests_cannot_change_origin() {
         let base = url::Url::parse("https://private.example/?token=secret").unwrap();

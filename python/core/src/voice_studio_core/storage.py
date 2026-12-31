@@ -1,7 +1,12 @@
 import hashlib
 import os
+import shutil
+import stat
 import tempfile
+import time
 from pathlib import Path, PurePosixPath
+
+from filelock import FileLock
 
 from .contracts import DomainError
 
@@ -27,10 +32,27 @@ def sha256(path):
     return digest.hexdigest()
 
 
+def _delete_local(operation):
+    for delay in (0.01, 0.02, 0.04, 0.08, None):
+        try:
+            return operation()
+        except FileNotFoundError:
+            return
+        except OSError as error:
+            # Windows can report access denied while a concurrent removal is pending.
+            # Retry the actual operation. A persistent denial or sharing violation fails.
+            if os.name != "nt" or getattr(error, "winerror", None) not in (5, 303) or delay is None:
+                raise
+            time.sleep(delay)
+
+
 class LocalStorage:
     def __init__(self, root):
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        # Share a lock across cleanup workers and LocalStorage instances, including
+        # mixed single-object and prefix deletion on Windows.
+        self.delete_lock = FileLock(self.root / ".delete.lock")
 
     def path(self, key):
         path = (self.root / safe_key(key)).resolve()
@@ -54,28 +76,28 @@ class LocalStorage:
         return {"size": target.stat().st_size, "checksum": sha256(target)}
 
     def download(self, key, destination):
-        import shutil
-
         shutil.copyfile(self.path(key), destination)
 
     def read(self, key):
         return self.path(key).read_bytes()
 
     def delete(self, key):
-        self.path(key).unlink(missing_ok=True)
+        with self.delete_lock:
+            _delete_local(lambda: self.path(key).unlink())
 
     def delete_prefix(self, prefix):
-        import shutil
-
         def tolerate_removed(_, __, error):
-            # Python 3.11 raises when another cleanup removes a visited child.
-            # Missing objects already satisfy deletion; permission/I/O failures do not.
+            # Python 3.11 rmtree raises when another cleanup removes a visited child.
             if not isinstance(error[1], FileNotFoundError):
                 raise error[1]
 
-        target = self.path(prefix)
-        if target.is_dir():
-            shutil.rmtree(target, onerror=tolerate_removed)
+        def remove_tree():
+            target = self.path(prefix)
+            if stat.S_ISDIR(target.stat().st_mode):
+                shutil.rmtree(target, onerror=tolerate_removed)
+
+        with self.delete_lock:
+            _delete_local(remove_tree)
 
 
 class S3Storage:
