@@ -1,0 +1,70 @@
+name: Windows unsigned desktop install and upgrade smoke
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  nsis:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    env:
+      VOICE_RUNTIME_PUBLIC_KEY: ''
+      VOICE_UPDATE_PUBLIC_KEY: ''
+      VOICE_UPDATE_URL: ''
+      VITE_RUNTIME_MANIFEST_URL: ''
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.13.0
+          cache: npm
+      - run: npm ci
+      - name: Build, install, launch and upgrade unsigned preview
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $appDir = Join-Path $env:RUNNER_TEMP 'OzzyReadiness'
+          $env:RUST_BACKTRACE = "1"
+          $app = Join-Path $appDir 'voice-studio-desktop.exe'
+          if (Test-Path -LiteralPath $appDir) { throw 'Expected an empty installation location' }
+          foreach ($version in '0.1.6', '0.1.7') {
+            $config = @{
+              productName = 'Voice Studio Preview'
+              identifier = 'studio.voicestudio.preview.readiness'
+              version = $version
+            }
+            $config | ConvertTo-Json | Set-Content -Encoding utf8 -Path deploy/tauri.readiness.json
+            npm run desktop:build -- --config ../../deploy/tauri.readiness.json --bundles nsis
+            if ($LASTEXITCODE -ne 0) { throw "Tauri build failed for $version" }
+            $installer = Get-ChildItem apps/desktop/src-tauri/target/release/bundle/nsis -Filter "*${version}*setup.exe" |
+              Select-Object -First 1
+            if (-not $installer) { throw "NSIS installer missing for $version" }
+            Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256 | Format-List
+            $install = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$appDir" -PassThru -Wait
+            if ($install.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $app)) {
+              throw "Installation failed for $version (status $($install.ExitCode))"
+            }
+            $installedVersion = (Get-Item -LiteralPath $app).VersionInfo.ProductVersion
+            if ($installedVersion -notlike "$version*") { throw "Unexpected installed version $installedVersion" }
+            $stdout = Join-Path $env:RUNNER_TEMP "ozzy-$version.stdout.log"
+            $stderr = Join-Path $env:RUNNER_TEMP "ozzy-$version.stderr.log"
+            $process = Start-Process -FilePath $app -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+            try {
+              $deadline = [DateTime]::UtcNow.AddSeconds(30)
+              do {
+                Start-Sleep -Milliseconds 500
+                $process.Refresh()
+                if ($process.HasExited) {
+                  Get-Content -LiteralPath $stdout, $stderr
+                  throw "Packaged app $version exited during startup ($($process.ExitCode))"
+                }
+              } while ($process.MainWindowHandle -eq 0 -and [DateTime]::UtcNow -lt $deadline)
+              if ($process.MainWindowHandle -eq 0) {
+                Get-Content -LiteralPath $stdout, $stderr
+                throw "Packaged app $version did not open a window"
+              }
+              Write-Output "Installed and launched unsigned preview $version ($($process.MainWindowTitle))"
+            } finally {
+              if (-not $process.HasExited) { Stop-Process -Id $process.Id }
+            }
+          }
