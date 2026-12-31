@@ -11,6 +11,7 @@ from pathlib import Path
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--model", choices=("original", "turbo", "nano"), default="nano")
     parser.add_argument("--model-dir", type=Path, default=Path("models"))
     parser.add_argument("--output", type=Path, default=Path("artifacts/engine-conditioning"))
     parser.add_argument(
@@ -53,7 +54,7 @@ def main():
             "cpu_threads": 4,
             "voice_id": "synthetic-plumbing-fixture",
             "text": "Hello. Please leave a message after the tone.",
-            "options": {"model": "nano", "seed": 42},
+            "options": {"model": args.model, "seed": 42},
             "output": str(args.output),
         },
         lambda phase: print(json.dumps({"phase": phase}), flush=True),
