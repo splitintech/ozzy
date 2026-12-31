@@ -1,0 +1,68 @@
+name: Windows unsigned desktop install and upgrade smoke
+on:
+  push:
+    branches: [test/desktop-readiness-smoke-20261230]
+permissions:
+  contents: read
+jobs:
+  nsis:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.13.0
+          cache: npm
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - run: npm ci
+      - name: Build, install, launch and upgrade unsigned preview
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $appDir = Join-Path $env:RUNNER_TEMP 'OzzyReadiness'
+          $app = Join-Path $appDir 'voice-studio-desktop.exe'
+          if (Test-Path -LiteralPath $appDir) { throw 'Expected an empty installation location' }
+          foreach ($version in '0.1.6', '0.1.7') {
+            $config = @{
+              productName = 'Voice Studio Preview'
+              identifier = 'studio.voicestudio.preview.readiness'
+              version = $version
+            }
+            $config | ConvertTo-Json | Set-Content -Path deploy/tauri.readiness.json
+            npm run desktop:build -- --config ../../deploy/tauri.readiness.json --bundles nsis
+            if ($LASTEXITCODE -ne 0) { throw "Tauri build failed for $version" }
+            $installer = Get-ChildItem apps/desktop/src-tauri/target/release/bundle/nsis -Filter "*${version}*setup.exe" |
+              Select-Object -First 1
+            if (-not $installer) { throw "NSIS installer missing for $version" }
+            Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256 | Format-List
+            $install = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$appDir" -PassThru -Wait
+            if ($install.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $app)) {
+              throw "Installation failed for $version (status $($install.ExitCode))"
+            }
+            $installedVersion = (Get-Item -LiteralPath $app).VersionInfo.ProductVersion
+            if ($installedVersion -notlike "$version*") { throw "Unexpected installed version $installedVersion" }
+            $process = Start-Process -FilePath $app -PassThru
+            try {
+              if ($process.WaitForExit(8000)) { throw "Packaged app $version exited during startup ($($process.ExitCode))" }
+              Write-Output "Installed and launched unsigned preview $version"
+            } finally {
+              if (-not $process.HasExited) { Stop-Process -Id $process.Id }
+            }
+          }
+      - name: Build and smoke a local-only frozen runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install uv==0.11.7
+          if ($LASTEXITCODE -ne 0) { throw 'uv installation failed' }
+          uv sync --locked --all-packages --extra inference
+          if ($LASTEXITCODE -ne 0) { throw 'Locked inference dependency installation failed' }
+          choco install ffmpeg --no-progress --yes
+          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg installation failed' }
+          $ffmpeg = Split-Path (Get-ChildItem "$env:ChocolateyInstall/lib/ffmpeg" -Filter ffmpeg.exe -Recurse | Select-Object -First 1).FullName
+          uv run --locked --all-packages --extra inference python scripts/build_runtime.py build --development --no-pack --ffmpeg-dir "$ffmpeg" --version 0.1.7 --sequence 7 --url https://example.invalid/readiness.zip
+          if ($LASTEXITCODE -ne 0) { throw 'Frozen runtime build or start failed' }
+          Get-Content dist/runtime/pyinstaller/smoke/smoke-report.json
