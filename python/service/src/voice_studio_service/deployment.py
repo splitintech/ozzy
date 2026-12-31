@@ -31,6 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from voice_studio_core.contracts import DomainError
 
 from .cloud import missing, state_name
+from .recovery_file import write_recovery_file
 
 PROFILE = "hosted_daytona_single"
 KEY_SERVICE = "studio.voicestudio.deployments"
@@ -960,11 +961,8 @@ class DeploymentManager:
             {"manifest": self.load(name).model_dump(), "credentials": self.vault.get(name)}
         ).encode()
         path = Path(output)
-        with path.open("xb") as stream:
-            os.chmod(path, 0o600)
-            stream.write(
-                b"VSR1" + salt + nonce + AESGCM(key).encrypt(nonce, data, b"voice-recovery-v1")
-            )
+        encrypted = b"VSR1" + salt + nonce + AESGCM(key).encrypt(nonce, data, b"voice-recovery-v1")
+        write_recovery_file(path, encrypted)
         return {"exported": str(path), "encrypted": True}
 
     def recovery_import(self, path, passphrase):

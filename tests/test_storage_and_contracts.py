@@ -1,4 +1,5 @@
 import hashlib
+import os
 
 import pytest
 from moto import mock_aws
@@ -21,11 +22,13 @@ def test_symlink_cannot_escape_local_storage(objects, tmp_path):
         objects.read("escape/private")
 
 
-def test_concurrent_prefix_deletion_is_idempotent(objects):
+@pytest.mark.parametrize("round_number", range(5))
+def test_concurrent_prefix_deletion_is_idempotent(objects, round_number):
     import threading
     from concurrent.futures import ThreadPoolExecutor
 
-    root = objects.path("expiring/jobs/job-one")
+    prefix = f"expiring/jobs/job-{round_number}"
+    root = objects.path(prefix)
     for attempt in range(30):
         directory = root / str(attempt)
         directory.mkdir(parents=True)
@@ -34,12 +37,12 @@ def test_concurrent_prefix_deletion_is_idempotent(objects):
 
     def remove(_):
         barrier.wait(timeout=10)
-        objects.delete_prefix("expiring/jobs/job-one")
+        objects.delete_prefix(prefix)
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         list(pool.map(remove, range(8)))
     assert not root.exists()
-    objects.delete_prefix("expiring/jobs/job-one")
+    objects.delete_prefix(prefix)
 
 
 def test_prefix_deletion_does_not_hide_permission_failure(objects, monkeypatch):
@@ -54,6 +57,54 @@ def test_prefix_deletion_does_not_hide_permission_failure(objects, monkeypatch):
     monkeypatch.setattr(shutil, "rmtree", denied)
     with pytest.raises(PermissionError):
         objects.delete_prefix("private")
+
+
+@pytest.mark.parametrize("use_prefix", [True, False])
+def test_deletion_can_resume_after_a_worker_closes_an_object(objects, use_prefix):
+    prefix = "expiring/jobs/job"
+    key = prefix + "/result"
+    held = objects.path(key)
+    held.parent.mkdir(parents=True)
+    held.write_bytes(b"fixture")
+    already_removed = held.with_name("reference")
+    already_removed.write_bytes(b"fixture")
+    objects.delete(prefix + "/reference")
+
+    def remove():
+        if use_prefix:
+            objects.delete_prefix(prefix)
+        else:
+            objects.delete(key)
+
+    with held.open("rb") as worker_file:
+        if os.name == "nt":
+            with pytest.raises(PermissionError):
+                remove()
+            assert held.exists()
+        else:
+            remove()
+            assert not held.exists()
+        assert worker_file.read() == b"fixture"
+
+    remove()
+    remove()
+    assert not held.exists()
+    assert not already_removed.exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows read-only files refuse deletion")
+def test_windows_denied_deletion_is_preserved(objects):
+    path = objects.path("private/result")
+    path.parent.mkdir()
+    path.write_bytes(b"fixture")
+    path.chmod(0o400)
+    try:
+        with pytest.raises(PermissionError):
+            objects.delete_prefix("private")
+        assert path.read_bytes() == b"fixture"
+    finally:
+        path.chmod(0o600)
+    objects.delete_prefix("private")
 
 
 def test_unsupported_model_controls_rejected():

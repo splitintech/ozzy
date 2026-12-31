@@ -308,7 +308,8 @@ def test_recovery_bundle_requires_correct_separate_passphrase(tmp_path):
     bundle = tmp_path / "recovery.vsr"
     deployment.recovery_export("test", "separate passphrase long enough", bundle)
     assert b"provider-secret" not in bundle.read_bytes()
-    assert bundle.stat().st_mode & 0o077 == 0
+    with pytest.raises(FileExistsError):
+        deployment.recovery_export("test", "other passphrase long enough", bundle)
     recovered = DeploymentManager(tmp_path / "second", vault=MemoryVault())
     with pytest.raises(Exception):
         recovered.recovery_import(bundle, "wrong")
@@ -317,6 +318,50 @@ def test_recovery_bundle_requires_correct_separate_passphrase(tmp_path):
     assert "provider-secret" not in recovered.path("test").read_text()
     with pytest.raises(ValueError):
         recovered.recovery_import(bundle, "separate passphrase long enough")
+
+
+def test_recovery_bundle_is_private_on_creation(tmp_path):
+    import os
+    import stat
+    import subprocess
+
+    bundle_dir = tmp_path / "shared"
+    bundle_dir.mkdir()
+    bundle = bundle_dir / "recovery.vsr"
+    if os.name == "nt":
+        # Ensure a permissive parent would expose the bundle if it inherited ACLs.
+        subprocess.run(
+            ["icacls", str(bundle_dir), "/grant", "*S-1-5-11:(OI)(CI)(RX)"],
+            check=True,
+            capture_output=True,
+        )
+    deployment = manager(tmp_path / "first")
+    deployment.recovery_export("test", "separate passphrase long enough", bundle)
+    if os.name != "nt":
+        assert stat.S_IMODE(bundle.stat().st_mode) == 0o600
+        return
+
+    subprocess.run(
+        [
+            "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+            r"""
+            $ErrorActionPreference = 'Stop'
+            $acl = Get-Acl -LiteralPath $env:OZZY_TEST_BUNDLE
+            $sidType = [System.Security.Principal.SecurityIdentifier]
+            $owner = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+            $rules = @($acl.GetAccessRules($true, $true, $sidType))
+            if (-not $acl.AreAccessRulesProtected -or $acl.GetOwner($sidType) -ne $owner -or
+                $rules.Count -ne 1 -or $rules[0].IsInherited -or
+                $rules[0].IdentityReference -ne $owner -or
+                $rules[0].AccessControlType -ne 'Allow' -or
+                $rules[0].FileSystemRights -ne 'FullControl') {
+                throw "Recovery bundle does not have a protected, owner-only ACL: $($acl.Sddl)"
+            }
+            """,
+        ],
+        check=True,
+        env={**os.environ, "OZZY_TEST_BUNDLE": str(bundle)},
+    )
 
 
 def test_local_launcher_authentication_and_host_boundary(config, repo, objects):
