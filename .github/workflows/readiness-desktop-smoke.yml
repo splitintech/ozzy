@@ -7,7 +7,7 @@ permissions:
 jobs:
   nsis:
     runs-on: windows-2022
-    timeout-minutes: 35
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -23,6 +23,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $appDir = Join-Path $env:RUNNER_TEMP 'OzzyReadiness'
+          $env:RUST_BACKTRACE = "1"
           $app = Join-Path $appDir 'voice-studio-desktop.exe'
           if (Test-Path -LiteralPath $appDir) { throw 'Expected an empty installation location' }
           foreach ($version in '0.1.6', '0.1.7') {
@@ -44,14 +45,42 @@ jobs:
             }
             $installedVersion = (Get-Item -LiteralPath $app).VersionInfo.ProductVersion
             if ($installedVersion -notlike "$version*") { throw "Unexpected installed version $installedVersion" }
-            $process = Start-Process -FilePath $app -PassThru
+            $stdout = Join-Path $env:RUNNER_TEMP "ozzy-$version.stdout.log"
+            $stderr = Join-Path $env:RUNNER_TEMP "ozzy-$version.stderr.log"
+            $process = Start-Process -FilePath $app -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
             try {
-              if ($process.WaitForExit(8000)) { throw "Packaged app $version exited during startup ($($process.ExitCode))" }
-              Write-Output "Installed and launched unsigned preview $version"
+              $deadline = [DateTime]::UtcNow.AddSeconds(30)
+              do {
+                Start-Sleep -Milliseconds 500
+                $process.Refresh()
+                if ($process.HasExited) {
+                  Get-Content -LiteralPath $stdout, $stderr
+                  throw "Packaged app $version exited during startup ($($process.ExitCode))"
+                }
+              } while ($process.MainWindowHandle -eq 0 -and [DateTime]::UtcNow -lt $deadline)
+              if ($process.MainWindowHandle -eq 0) {
+                Get-Content -LiteralPath $stdout, $stderr
+                throw "Packaged app $version did not open a window"
+              }
+              Write-Output "Installed and launched unsigned preview $version ($($process.MainWindowTitle))"
             } finally {
               if (-not $process.HasExited) { Stop-Process -Id $process.Id }
             }
           }
+  frozen:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.13.0
+          cache: npm
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - run: npm ci
+      - run: npm run build
       - name: Build and smoke a local-only frozen runtime
         shell: pwsh
         run: |
@@ -65,4 +94,5 @@ jobs:
           $ffmpeg = Split-Path (Get-ChildItem "$env:ChocolateyInstall/lib/ffmpeg" -Filter ffmpeg.exe -Recurse | Select-Object -First 1).FullName
           uv run --locked --all-packages --extra inference python scripts/build_runtime.py build --development --no-pack --ffmpeg-dir "$ffmpeg" --version 0.1.7 --sequence 7 --url https://example.invalid/readiness.zip
           if ($LASTEXITCODE -ne 0) { throw 'Frozen runtime build or start failed' }
-          Get-Content dist/runtime/pyinstaller/smoke/smoke-report.json
+          Get-Content dist/runtime/pyinstaller/smoke/report.json
+          Get-FileHash -Algorithm SHA256 -LiteralPath dist/runtime/native/voice/voice.exe | Format-List
