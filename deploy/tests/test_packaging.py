@@ -1,6 +1,7 @@
 import base64
 import importlib.util
 import json
+import runpy
 import stat
 import sys
 import zipfile
@@ -23,6 +24,31 @@ def runtime(tmp_path):
     (bundle / "voice").write_bytes(b"native executable fixture" * 1000)
     (bundle / "voice").chmod(0o755)
     return bundle
+
+
+
+def test_signed_candidate_supplies_the_updater_trust_configuration(tmp_path, monkeypatch):
+    deploy = SCRIPTS.parent / "deploy"
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "deploy").mkdir()
+    variables = {
+        "RELEASE_VERSION": "1.2.3",
+        "VOICE_RUNTIME_PUBLIC_KEY": "runtime-public-key",
+        "VOICE_UPDATE_PUBLIC_KEY": "update-public-key",
+        "VOICE_UPDATE_URL": "https://example.org/update.json",
+        "VITE_RUNTIME_MANIFEST_URL": "https://example.org/runtime.json",
+        "WINDOWS_CERTIFICATE_THUMBPRINT": "a" * 40,
+        "WINDOWS_TIMESTAMP_URL": "https://example.org/timestamp",
+    }
+    for key, value in variables.items():
+        monkeypatch.setenv(key, value)
+    runpy.run_path(str(deploy / "candidate_config.py"), run_name="__main__")
+    config = json.loads((tmp_path / "deploy/tauri.candidate.generated.json").read_text())
+    assert config["bundle"]["createUpdaterArtifacts"] is True
+    assert config["plugins"]["updater"] == {
+        "pubkey": "update-public-key",
+        "endpoints": ["https://example.org/update.json"],
+    }
 
 
 def test_pack_and_signature_tampering(tmp_path):
