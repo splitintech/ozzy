@@ -17,6 +17,9 @@
       "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'self'"
     }
   },
+  "plugins": {
+    "updater": { "pubkey": "" }
+  },
   "bundle": {
     "active": true,
     "targets": ["dmg", "nsis"],
